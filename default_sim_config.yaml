@@ -70,8 +70,16 @@ cosmos:
       - mag_model_disk_hsc-z
       - mag_model_disk_hsc-y
 
+    # Input half-light radii in degrees (converted to arcsec when simulating)
     radius_bulge: bulge_radius_deg  # Bulge half-light radius in degrees
     radius_disk: disk_radius_deg    # Disk half-light radius in degrees
+
+    # Output metadata column names, for values that are converted and so
+    # must not reuse the input column names above
+    metadata_colnames:
+      radius_bulge: bulge_radius_arcsec
+      radius_disk: disk_radius_arcsec
+
     bulge_axratio: bulge_axratio    # Bulge axis ratio (b/a) column
     disk_axratio: disk_axratio      # Disk axis ratio (b/a) column
     angle_bd: angle_bd              # Position angle for both bulge and disk

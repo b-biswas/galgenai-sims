@@ -241,6 +241,7 @@ def _process_chunk(
     images_path = Path(images_path)
     sim = GalaxySim(**sim_kwargs, random_seed=worker_seed)
     catalog_columns = sim.catalog_columns
+    metadata_colnames = catalog_columns.get("metadata_colnames", {})
 
     metadata_rows = []
     failed_count = 0
@@ -328,8 +329,8 @@ def _process_chunk(
                     for b in filter_names
                 })
                 metadata_dict.update({
-                    catalog_columns["radius_bulge"]: first_filter_params["hlr_bulge"],
-                    catalog_columns["radius_disk"]: first_filter_params["hlr_disk"],
+                    metadata_colnames["radius_bulge"]: first_filter_params["hlr_bulge"],
+                    metadata_colnames["radius_disk"]: first_filter_params["hlr_disk"],
                     catalog_columns["bulge_axratio"]: first_filter_params["bulge_axratio"],
                     catalog_columns["disk_axratio"]: first_filter_params["disk_axratio"],
                     catalog_columns["angle_bd"]: first_filter_params["position_angle"],
