@@ -467,6 +467,7 @@ class GalaxySim:
         self.gsparams = galsim.GSParams(maximum_fft_size=max_fft_size)
         self.real_galaxy_config = real_galaxy_config
         self._cosmos_real_cat = None
+        self._real_gal_cache = (None, None)
 
     @property
     def cosmos_real_cat(self):
@@ -484,6 +485,33 @@ class GalaxySim:
                 max_hlr=cfg.get("max_hlr", 0.0),
             )
         return self._cosmos_real_cat
+
+    def get_real_galaxy(self, real_index, rotation_deg=0.0, gsparams=None):
+        """
+        HST RealGalaxy (deconvolved F814W stamp) for ``real_index``.
+
+        The object is cached so that all bands of one galaxy share the
+        same stamp, noise padding and rotation; only the flux is
+        rescaled per band.
+        """
+        key = (int(real_index), float(rotation_deg))
+        if self._real_gal_cache[0] == key:
+            return self._real_gal_cache[1]
+
+        pad = self.real_galaxy_config.get("noise_pad_size")
+        if pad is None:
+            pad = self.image_size * self.survey.pixel_scale.to_value("arcsec")
+        gal = self.cosmos_real_cat.makeGalaxy(
+            int(real_index),
+            gal_type="real",
+            noise_pad_size=pad,
+            rng=self.rng,
+            gsparams=gsparams or self.gsparams,
+        )
+        if rotation_deg:
+            gal = gal.rotate(rotation_deg * galsim.degrees)
+        self._real_gal_cache = (key, gal)
+        return gal
 
     def get_psf(self, psf_type, psf_params, gsparams=None):
         """
