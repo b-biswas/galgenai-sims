@@ -10,7 +10,8 @@ cosmos:
   # Output directory for generated FITS dataset
   hf_dataset_path: data/hsc_simulated
 
-  # SNR threshold for filtering galaxies (HST F814W band)
+  # Keep galaxies with HST F814W SNR above this (null = no cut).
+  # Only for sersic / bulge+disk; ignored for galaxy_type: real.
   HST_snr_threshold: 50
 
   # Image size in pixels (square images)
