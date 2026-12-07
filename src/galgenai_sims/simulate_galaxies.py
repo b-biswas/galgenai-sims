@@ -352,11 +352,28 @@ def _process_chunk(
                     catalog_columns["disk_axratio"]: first_filter_params["disk_axratio"],
                     catalog_columns["angle_bd"]: first_filter_params["position_angle"],
                 })
+            elif sim.galaxy_type == "real":
+                # Real HST morphology: save per-band mags and match info
+                metadata_dict.update({
+                    _mag_col(catalog_columns["mag_cols"], b): galaxy_params[
+                        b
+                    ]["mag"]
+                    for b in filter_names
+                })
+                metadata_dict.update({
+                    "real_ident": int(gr["real_ident"]),
+                    "real_mag_f814w": float(gr["real_mag_f814w"]),
+                    "match_sep_arcsec": float(gr["match_sep_arcsec"]),
+                    "rotation_deg": first_filter_params["rotation"],
+                })
 
             metadata_rows.append(metadata_dict)
 
         except Exception as e:
-            print(f"\nWarning: Failed galaxy {gr.get('id', '?')}: {e}")
+            print(
+                f"\nWarning: Failed galaxy "
+                f"{gr.get(catalog_columns['galid'], '?')}: {e}"
+            )
             failed_count += 1
 
         if (i + 1) % 500 == 0:
