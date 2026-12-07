@@ -301,11 +301,14 @@ def _process_chunk(
                 catalog_columns["galid"]: galaxy_id,
                 catalog_columns["ra"]: float(gr[catalog_columns["ra"]]),
                 catalog_columns["dec"]: float(gr[catalog_columns["dec"]]),
-                catalog_columns["snr"]: float(gr[catalog_columns["snr"]]),
                 catalog_columns["redshift_col"]: float(
                     gr[catalog_columns["redshift_col"]]
                 ),
             }
+            if catalog_columns.get("snr") in gr:
+                metadata_dict[catalog_columns["snr"]] = float(
+                    gr[catalog_columns["snr"]]
+                )
 
             # Add magnitude and morphology columns based on galaxy type
             if sim.galaxy_type == "sersic":
