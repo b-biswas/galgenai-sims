@@ -641,10 +641,19 @@ class GalaxySim:
                 position_angle=galaxy_params_filter["position_angle"],
                 gsparams=gsparams,
             )
+        elif galaxy_type == "real":
+            gal_flux = mag2counts(
+                galaxy_params_filter["mag"], survey=self.survey, filter=filter
+            )
+            galaxy = self.get_real_galaxy(
+                galaxy_params_filter["real_index"],
+                rotation_deg=galaxy_params_filter.get("rotation", 0.0),
+                gsparams=gsparams,
+            ).withFlux(gal_flux.value)
         else:
             raise ValueError(
-                f"galaxy_type should be either sersic or"
-                f" bulge+disk, got {galaxy_type}"
+                f"galaxy_type must be one of {GALAXY_TYPES}, "
+                f"got {galaxy_type}"
             )
 
         # Create PSF
@@ -666,6 +675,21 @@ class GalaxySim:
         # Compute per-pixel inverse variance before adding noise.
         # For Poisson statistics, variance = expected counts.
         pixel_variance = np.zeros(image.array.shape, dtype=np.float32)
+
+        if galaxy_type == "real" and add_noise == "all":
+            # The drawn image contains residual (correlated) HST noise
+            # and can be slightly negative. Galaxy-only Poisson noise
+            # would clip those pixels to zero, so draw galaxy + sky in
+            # one Poisson step (statistically equivalent otherwise).
+            # The residual HST noise is not whitened and is not in the
+            # variance.
+            # TODO: Whiten the noise
+            image.addNoise(
+                galsim.PoissonNoise(rng=self.rng, sky_level=sky_level)
+            )
+            pixel_variance += np.clip(noiseless_image, 0.0, None)
+            pixel_variance += sky_level
+            return image, pixel_variance, noiseless_image
 
         if add_noise in ["galaxy", "all"]:
             galaxy_noise = galsim.PoissonNoise(rng=self.rng, sky_level=0.0)
@@ -827,6 +851,13 @@ class GalaxySim:
         galaxy_params_multi_band = {}
         psf_params_multi_band = {}
 
+        rotation = 0.0
+        if galaxy_type == "real" and self.real_galaxy_config.get(
+            "random_rotation", True
+        ):
+            # One random orientation per galaxy, shared by all bands
+            rotation = 360.0 * galsim.UniformDeviate(self.rng)()
+
         for filter_name in filter_names:
             filter_obj = self.survey.get_filter(filter_name)
 
@@ -888,10 +919,19 @@ class GalaxySim:
                         galaxy_row[self.catalog_columns["angle_bd"]]
                     ),
                 }
+            elif galaxy_type == "real":
+                mag_col = _mag_col(
+                    self.catalog_columns["mag_cols"], filter_name
+                )
+                galaxy_params_multi_band[filter_name] = {
+                    "mag": float(galaxy_row[mag_col]),
+                    "real_index": int(galaxy_row["real_index"]),
+                    "rotation": rotation,
+                }
             else:
                 raise ValueError(
-                    f"galaxy_type should be either 'sersic' or "
-                    f"'bulge+disk', got {galaxy_type}"
+                    f"galaxy_type must be one of {GALAXY_TYPES}, "
+                    f"got {galaxy_type}"
                 )
 
             psf_params_multi_band[filter_name] = {
