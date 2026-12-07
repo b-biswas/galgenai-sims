@@ -10,5 +10,6 @@ __all__ = [
     "GalaxySim",
     "sim_single_band_sersic_galaxy",
     "COSMOSWebCatalog",
+    "COSMOS2020Catalog",
     "load_fits_dataset",
 ]
