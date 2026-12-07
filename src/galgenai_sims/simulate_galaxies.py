@@ -1065,6 +1065,8 @@ class GalaxySim:
             "max_fft_size": self.max_fft_size,
             "catalog_columns": self.catalog_columns,
             "galaxy_type": self.galaxy_type,
+            "disk_mag_threshold": self.disk_mag_threshold,
+            "real_galaxy_config": self.real_galaxy_config,
         }
 
         print(
@@ -1115,7 +1117,7 @@ class GalaxySim:
             all_metadata_rows.extend(metadata_rows)
             total_failed += failed_count
 
-        all_metadata_rows.sort(key=lambda r: r["id"])
+        all_metadata_rows.sort(key=lambda r: r[self.catalog_columns["galid"]])
 
         csv_path = output_dir / "metadata.csv"
         with open(csv_path, "w", newline="") as csvfile:
