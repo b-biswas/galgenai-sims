@@ -15,6 +15,21 @@ from multiprocessing import Pool
 from surveycodex import get_survey
 from surveycodex.utilities import mag2counts, mean_sky_level
 
+GALAXY_TYPES = ("sersic", "bulge+disk", "real")
+
+
+def _mag_col(mag_cols, band):
+    """
+    Catalog magnitude column for ``band``.
+
+    ``mag_cols`` is either a dict ``{band: column}`` or a list of
+    columns whose names end with the band name (COSMOSWeb convention,
+    e.g. 'mag_model_hsc-g').
+    """
+    if isinstance(mag_cols, dict):
+        return mag_cols[band]
+    return next(col for col in mag_cols if col.endswith(band))
+
 
 def sim_single_band_sersic_galaxy(
     flux, hlr, sersic_n, axis_ratio, position_angle, gsparams=None
