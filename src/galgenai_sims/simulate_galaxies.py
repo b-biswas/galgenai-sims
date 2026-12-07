@@ -402,6 +402,7 @@ class GalaxySim:
         snr_threshold=50,
         galaxy_type="sersic",
         disk_mag_threshold=50.0,
+        real_galaxy_config=None,
     ):
         """
         Initialize the simulator
@@ -434,7 +435,24 @@ class GalaxySim:
             This parameter is required because of bulge COSMOS-Web has 999
             as a sentinel value for no detection but for the disk component
             there are extremely large values for non-detection.
+        real_galaxy_config : dict, optional
+            Required for galaxy_type='real'. Keys: 'dir', and 'sample'
+            or 'file_name' (see
+            :func:`real_galaxy_match.load_cosmos_real_catalog`);
+            optional 'exclusion_level', 'noise_pad_size' (arcsec,
+            default: image side length) and 'random_rotation'
+            (default: True). Catalog rows must carry 'real_index' from
+            :func:`real_galaxy_match.match_to_real_catalog`.
         """
+        if galaxy_type not in GALAXY_TYPES:
+            raise ValueError(
+                f"galaxy_type must be one of {GALAXY_TYPES}, "
+                f"got {galaxy_type}"
+            )
+        if galaxy_type == "real" and real_galaxy_config is None:
+            raise ValueError(
+                "real_galaxy_config is required for galaxy_type='real'"
+            )
         self.catalog = catalog
         self.survey = get_survey(survey_name=survey_name)
         self.survey_name = survey_name
@@ -447,6 +465,25 @@ class GalaxySim:
         self.disk_mag_threshold = disk_mag_threshold
         self.rng = galsim.BaseDeviate(random_seed or 12345)
         self.gsparams = galsim.GSParams(maximum_fft_size=max_fft_size)
+        self.real_galaxy_config = real_galaxy_config
+        self._cosmos_real_cat = None
+
+    @property
+    def cosmos_real_cat(self):
+        """Lazily loaded galsim.COSMOSCatalog (one per process)."""
+        if self._cosmos_real_cat is None:
+            from .real_galaxy_match import load_cosmos_real_catalog
+
+            cfg = self.real_galaxy_config
+            self._cosmos_real_cat = load_cosmos_real_catalog(
+                dir=cfg.get("dir"),
+                sample=cfg.get("sample"),
+                file_name=cfg.get("file_name"),
+                exclusion_level=cfg.get("exclusion_level", "marginal"),
+                min_hlr=cfg.get("min_hlr", 0.0),
+                max_hlr=cfg.get("max_hlr", 0.0),
+            )
+        return self._cosmos_real_cat
 
     def get_psf(self, psf_type, psf_params, gsparams=None):
         """
