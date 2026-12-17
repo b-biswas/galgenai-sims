@@ -15,6 +15,21 @@ from multiprocessing import Pool
 from surveycodex import get_survey
 from surveycodex.utilities import mag2counts, mean_sky_level
 
+GALAXY_TYPES = ("sersic", "bulge+disk", "real")
+
+
+def _mag_col(mag_cols, band):
+    """
+    Catalog magnitude column for ``band``.
+
+    ``mag_cols`` is either a dict ``{band: column}`` or a list of
+    columns whose names end with the band name (COSMOSWeb convention,
+    e.g. 'mag_model_hsc-g').
+    """
+    if isinstance(mag_cols, dict):
+        return mag_cols[band]
+    return next(col for col in mag_cols if col.endswith(band))
+
 
 def sim_single_band_sersic_galaxy(
     flux, hlr, sersic_n, axis_ratio, position_angle, gsparams=None
@@ -286,11 +301,14 @@ def _process_chunk(
                 catalog_columns["galid"]: galaxy_id,
                 catalog_columns["ra"]: float(gr[catalog_columns["ra"]]),
                 catalog_columns["dec"]: float(gr[catalog_columns["dec"]]),
-                catalog_columns["snr"]: float(gr[catalog_columns["snr"]]),
                 catalog_columns["redshift_col"]: float(
                     gr[catalog_columns["redshift_col"]]
                 ),
             }
+            if catalog_columns.get("snr") in gr:
+                metadata_dict[catalog_columns["snr"]] = float(
+                    gr[catalog_columns["snr"]]
+                )
 
             # Add magnitude and morphology columns based on galaxy type
             if sim.galaxy_type == "sersic":
@@ -334,11 +352,28 @@ def _process_chunk(
                     catalog_columns["disk_axratio"]: first_filter_params["disk_axratio"],
                     catalog_columns["angle_bd"]: first_filter_params["position_angle"],
                 })
+            elif sim.galaxy_type == "real":
+                # Real HST morphology: save per-band mags and match info
+                metadata_dict.update({
+                    _mag_col(catalog_columns["mag_cols"], b): galaxy_params[
+                        b
+                    ]["mag"]
+                    for b in filter_names
+                })
+                metadata_dict.update({
+                    "real_ident": int(gr["real_ident"]),
+                    "real_mag_f814w": float(gr["real_mag_f814w"]),
+                    "match_sep_arcsec": float(gr["match_sep_arcsec"]),
+                    "rotation_deg": first_filter_params["rotation"],
+                })
 
             metadata_rows.append(metadata_dict)
 
         except Exception as e:
-            print(f"\nWarning: Failed galaxy {gr.get('id', '?')}: {e}")
+            print(
+                f"\nWarning: Failed galaxy "
+                f"{gr.get(catalog_columns['galid'], '?')}: {e}"
+            )
             failed_count += 1
 
         if (i + 1) % 500 == 0:
@@ -367,6 +402,7 @@ class GalaxySim:
         snr_threshold=50,
         galaxy_type="sersic",
         disk_mag_threshold=50.0,
+        real_galaxy_config=None,
     ):
         """
         Initialize the simulator
@@ -399,7 +435,24 @@ class GalaxySim:
             This parameter is required because of bulge COSMOS-Web has 999
             as a sentinel value for no detection but for the disk component
             there are extremely large values for non-detection.
+        real_galaxy_config : dict, optional
+            Required for galaxy_type='real'. Keys: 'dir', and 'sample'
+            or 'file_name' (see
+            :func:`real_galaxy_match.load_cosmos_real_catalog`);
+            optional 'exclusion_level', 'noise_pad_size' (arcsec,
+            default: image side length) and 'random_rotation'
+            (default: True). Catalog rows must carry 'real_index' from
+            :func:`real_galaxy_match.match_to_real_catalog`.
         """
+        if galaxy_type not in GALAXY_TYPES:
+            raise ValueError(
+                f"galaxy_type must be one of {GALAXY_TYPES}, "
+                f"got {galaxy_type}"
+            )
+        if galaxy_type == "real" and real_galaxy_config is None:
+            raise ValueError(
+                "real_galaxy_config is required for galaxy_type='real'"
+            )
         self.catalog = catalog
         self.survey = get_survey(survey_name=survey_name)
         self.survey_name = survey_name
@@ -412,6 +465,53 @@ class GalaxySim:
         self.disk_mag_threshold = disk_mag_threshold
         self.rng = galsim.BaseDeviate(random_seed or 12345)
         self.gsparams = galsim.GSParams(maximum_fft_size=max_fft_size)
+        self.real_galaxy_config = real_galaxy_config
+        self._cosmos_real_cat = None
+        self._real_gal_cache = (None, None)
+
+    @property
+    def cosmos_real_cat(self):
+        """Lazily loaded galsim.COSMOSCatalog (one per process)."""
+        if self._cosmos_real_cat is None:
+            from .real_galaxy_match import load_cosmos_real_catalog
+
+            cfg = self.real_galaxy_config
+            self._cosmos_real_cat = load_cosmos_real_catalog(
+                dir=cfg.get("dir"),
+                sample=cfg.get("sample"),
+                file_name=cfg.get("file_name"),
+                exclusion_level=cfg.get("exclusion_level", "marginal"),
+                min_hlr=cfg.get("min_hlr", 0.0),
+                max_hlr=cfg.get("max_hlr", 0.0),
+            )
+        return self._cosmos_real_cat
+
+    def get_real_galaxy(self, real_index, rotation_deg=0.0, gsparams=None):
+        """
+        HST RealGalaxy (deconvolved F814W stamp) for ``real_index``.
+
+        The object is cached so that all bands of one galaxy share the
+        same stamp, noise padding and rotation; only the flux is
+        rescaled per band.
+        """
+        key = (int(real_index), float(rotation_deg))
+        if self._real_gal_cache[0] == key:
+            return self._real_gal_cache[1]
+
+        pad = self.real_galaxy_config.get("noise_pad_size")
+        if pad is None:
+            pad = self.image_size * self.survey.pixel_scale.to_value("arcsec")
+        gal = self.cosmos_real_cat.makeGalaxy(
+            int(real_index),
+            gal_type="real",
+            noise_pad_size=pad,
+            rng=self.rng,
+            gsparams=gsparams or self.gsparams,
+        )
+        if rotation_deg:
+            gal = gal.rotate(rotation_deg * galsim.degrees)
+        self._real_gal_cache = (key, gal)
+        return gal
 
     def get_psf(self, psf_type, psf_params, gsparams=None):
         """
@@ -541,10 +641,19 @@ class GalaxySim:
                 position_angle=galaxy_params_filter["position_angle"],
                 gsparams=gsparams,
             )
+        elif galaxy_type == "real":
+            gal_flux = mag2counts(
+                galaxy_params_filter["mag"], survey=self.survey, filter=filter
+            )
+            galaxy = self.get_real_galaxy(
+                galaxy_params_filter["real_index"],
+                rotation_deg=galaxy_params_filter.get("rotation", 0.0),
+                gsparams=gsparams,
+            ).withFlux(gal_flux.value)
         else:
             raise ValueError(
-                f"galaxy_type should be either sersic or"
-                f" bulge+disk, got {galaxy_type}"
+                f"galaxy_type must be one of {GALAXY_TYPES}, "
+                f"got {galaxy_type}"
             )
 
         # Create PSF
@@ -566,6 +675,21 @@ class GalaxySim:
         # Compute per-pixel inverse variance before adding noise.
         # For Poisson statistics, variance = expected counts.
         pixel_variance = np.zeros(image.array.shape, dtype=np.float32)
+
+        if galaxy_type == "real" and add_noise == "all":
+            # The drawn image contains residual (correlated) HST noise
+            # and can be slightly negative. Galaxy-only Poisson noise
+            # would clip those pixels to zero, so draw galaxy + sky in
+            # one Poisson step (statistically equivalent otherwise).
+            # The residual HST noise is not whitened and is not in the
+            # variance.
+            # TODO: Whiten the noise
+            image.addNoise(
+                galsim.PoissonNoise(rng=self.rng, sky_level=sky_level)
+            )
+            pixel_variance += np.clip(noiseless_image, 0.0, None)
+            pixel_variance += sky_level
+            return image, pixel_variance, noiseless_image
 
         if add_noise in ["galaxy", "all"]:
             galaxy_noise = galsim.PoissonNoise(rng=self.rng, sky_level=0.0)
@@ -727,6 +851,13 @@ class GalaxySim:
         galaxy_params_multi_band = {}
         psf_params_multi_band = {}
 
+        rotation = 0.0
+        if galaxy_type == "real" and self.real_galaxy_config.get(
+            "random_rotation", True
+        ):
+            # One random orientation per galaxy, shared by all bands
+            rotation = 360.0 * galsim.UniformDeviate(self.rng)()
+
         for filter_name in filter_names:
             filter_obj = self.survey.get_filter(filter_name)
 
@@ -788,10 +919,19 @@ class GalaxySim:
                         galaxy_row[self.catalog_columns["angle_bd"]]
                     ),
                 }
+            elif galaxy_type == "real":
+                mag_col = _mag_col(
+                    self.catalog_columns["mag_cols"], filter_name
+                )
+                galaxy_params_multi_band[filter_name] = {
+                    "mag": float(galaxy_row[mag_col]),
+                    "real_index": int(galaxy_row["real_index"]),
+                    "rotation": rotation,
+                }
             else:
                 raise ValueError(
-                    f"galaxy_type should be either 'sersic' or "
-                    f"'bulge+disk', got {galaxy_type}"
+                    f"galaxy_type must be one of {GALAXY_TYPES}, "
+                    f"got {galaxy_type}"
                 )
 
             psf_params_multi_band[filter_name] = {
@@ -925,6 +1065,8 @@ class GalaxySim:
             "max_fft_size": self.max_fft_size,
             "catalog_columns": self.catalog_columns,
             "galaxy_type": self.galaxy_type,
+            "disk_mag_threshold": self.disk_mag_threshold,
+            "real_galaxy_config": self.real_galaxy_config,
         }
 
         print(
@@ -975,7 +1117,7 @@ class GalaxySim:
             all_metadata_rows.extend(metadata_rows)
             total_failed += failed_count
 
-        all_metadata_rows.sort(key=lambda r: r["id"])
+        all_metadata_rows.sort(key=lambda r: r[self.catalog_columns["galid"]])
 
         csv_path = output_dir / "metadata.csv"
         with open(csv_path, "w", newline="") as csvfile:

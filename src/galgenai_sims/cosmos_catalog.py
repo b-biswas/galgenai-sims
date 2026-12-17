@@ -299,3 +299,95 @@ class COSMOSWebCatalog:
                 print(f"  {col}")
 
         return matching_cols
+
+
+class COSMOS2020Catalog:
+    """
+    Minimal loader for the COSMOS2020 catalog (Weaver et al. 2022).
+
+    COSMOS2020 is a single binary-table HDU. It covers ~2 deg^2, i.e.
+    the full HST/ACS COSMOS field, so it can supply HSC photometry and
+    photo-z for (nearly) all GalSim COSMOS real-galaxy stamps.
+
+    Exposes the same ``.data`` (astropy Table) interface as
+    :class:`COSMOSWebCatalog`. Column names are configurable because
+    they differ between the Classic and Farmer versions; the defaults
+    are those of the Farmer catalog.
+    """
+
+    def __init__(
+        self,
+        catalog_path,
+        columns=None,
+        hdu=1,
+        flag_col="FLAG_COMBINED",
+        flag_value=0,
+        type_col="lp_type",
+        galaxy_type_value=0,
+        redshift_col="lp_zBEST",
+        mag_cols=None,
+        max_valid_mag=50.0,
+    ):
+        """
+        Parameters
+        ----------
+        catalog_path : str
+            Path to the COSMOS2020 FITS file.
+        columns : list of str, optional
+            Columns to load (default: all). Columns used for filtering
+            are added automatically.
+        hdu : int, optional
+            HDU holding the table (default: 1).
+        flag_col, flag_value : str, int or None
+            Keep rows with ``flag_col == flag_value``;
+            ``None`` disables.
+        type_col, galaxy_type_value : str, int or None
+            Keep rows with ``type_col == galaxy_type_value`` (LePhare:
+            0 = galaxy); ``None`` disables.
+        redshift_col : str or None
+            Keep rows with a finite, positive redshift; ``None``
+            disables.
+        mag_cols : list of str, optional
+            Keep rows whose magnitudes are all finite and in
+            ``(0, max_valid_mag)``.
+        """
+        print(f"Loading COSMOS2020 catalog from {catalog_path}...")
+        self.catalog_path = catalog_path
+        mag_cols = list(mag_cols or [])
+        filter_cols = [
+            c for c in (flag_col, type_col, redshift_col) if c is not None
+        ]
+
+        with fits.open(catalog_path, memmap=True) as hdul:
+            rec = hdul[hdu].data
+            if columns is None:
+                load = list(rec.names)
+            else:
+                load = list(dict.fromkeys(
+                    list(columns) + filter_cols + mag_cols
+                ))
+                missing = [c for c in load if c not in rec.names]
+                if missing:
+                    raise KeyError(
+                        f"Columns not found in {catalog_path}: {missing}"
+                    )
+            self.data = Table({c: np.array(rec[c]) for c in load})
+
+        n0 = len(self.data)
+        mask = np.ones(n0, dtype=bool)
+        if flag_col is not None and flag_value is not None:
+            mask &= self.data[flag_col] == flag_value
+        if type_col is not None and galaxy_type_value is not None:
+            mask &= self.data[type_col] == galaxy_type_value
+        if redshift_col is not None:
+            z = np.asarray(self.data[redshift_col], dtype=float)
+            mask &= np.isfinite(z) & (z > 0)
+        for c in mag_cols:
+            m = np.asarray(self.data[c], dtype=float)
+            mask &= np.isfinite(m) & (m > 0) & (m < max_valid_mag)
+        self.data = self.data[mask]
+        print(f"COSMOS2020 quality cuts: {len(self.data)}/{n0} remaining")
+
+    def get_column_names(self):
+        """Return all available column names"""
+        return self.data.colnames

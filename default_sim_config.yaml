@@ -10,7 +10,8 @@ cosmos:
   # Output directory for generated FITS dataset
   hf_dataset_path: data/hsc_simulated
 
-  # SNR threshold for filtering galaxies (HST F814W band)
+  # Keep galaxies with HST F814W SNR above this (null = no cut).
+  # Only for sersic / bulge+disk; ignored for galaxy_type: real.
   HST_snr_threshold: 50
 
   # Image size in pixels (square images)
@@ -28,7 +29,9 @@ cosmos:
   # Maximum FFT size for GalSim (controls memory usage)
   max_fft_size: 1024
 
-  # Galaxy model type: 'sersic' or 'bulge+disk'
+  # Galaxy model type: 'sersic', 'bulge+disk' or 'real'
+  # ('real' uses HST COSMOS RealGalaxy stamps + the COSMOS2020
+  # photometry configured in the real_galaxy section below)
   galaxy_type: bulge+disk
 
   # Bulge+Disk mode: Disk magnitude threshold for clipping
@@ -84,3 +87,40 @@ cosmos:
     redshift_col: zfinal        # Redshift column
     galid: id                   # Galaxy ID column
     snr: snr_hst-f814w          # SNR column for filtering
+
+# Settings for galaxy_type: real (cosmos.galaxy_type above).
+# HST/ACS F814W morphologies from GalSim's COSMOS real-galaxy sample,
+# cross-matched by position to COSMOS2020 for HSC photometry/redshift.
+# The common settings (image_size, seed, num_workers, ...) are taken
+# from the cosmos section; its catalog_path/catalog_columns are not used.
+real_galaxy:
+  dir: data/COSMOS_25.2_training_sample
+  sample: "25.2"
+  file_name: null             # explicit catalog file (overrides sample)
+  exclusion_level: marginal   # none / bad_stamp / bad_fits / marginal
+  noise_pad_size: null        # arcsec; null = image side length
+  random_rotation: true       # random orientation per galaxy
+
+  # Cross-match to the photometric catalog
+  match_radius_arcsec: 0.5
+  # Systematic astrometric offset [dRA*cos(Dec), dDec] in arcsec added
+  # to the HST positions; "auto" = measure median offset and re-match
+  match_offset_arcsec: auto
+  max_f814w_mag: null         # optional HST F814W magnitude cut
+
+  # COSMOS2020 catalog (Weaver et al. 2022), Farmer version by default.
+  # Column names below are for Farmer; check them against your file.
+  catalog_path: data/COSMOS2020_FARMER_R1_v2.2_p3.fits
+  flag_col: FLAG_COMBINED     # keep rows == 0 (null to disable)
+  type_col: lp_type           # LePhare type, keep 0 = galaxy
+  catalog_columns:
+    mag_cols:                 # band -> magnitude column
+      g: HSC_g_MAG
+      r: HSC_r_MAG
+      i: HSC_i_MAG
+      z: HSC_z_MAG
+      y: HSC_y_MAG
+    ra: ALPHA_J2000
+    dec: DELTA_J2000
+    redshift_col: lp_zBEST
+    galid: ID
